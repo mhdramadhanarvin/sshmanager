@@ -286,6 +286,8 @@ func main() {
 		fmt.Println("  sync      Sync data to Google Drive")
 		fmt.Println("  setting   Settings to sync Google Drive")
 		fmt.Println("  auth      Auth into Google Account")
+		fmt.Println("  share     Share temporary SSH access by link")
+		fmt.Println("  unshare   Revoke an unused share link")
 		os.Exit(1)
 	}
 
@@ -325,6 +327,22 @@ func main() {
 			os.Exit(1)
 		}
 		editProfile(dir, os.Args[2])
+	case "share":
+		if len(os.Args) < 3 {
+			fmt.Println("Usage: sshmanager share <name> [-link 15m] [-cert 4h]")
+			os.Exit(1)
+		}
+		if err := shareProfile(dir, os.Args[2], os.Args[3:]); err != nil {
+			log.Fatal(err)
+		}
+	case "unshare":
+		if len(os.Args) < 3 {
+			fmt.Println("Usage: sshmanager unshare <id or link>")
+			os.Exit(1)
+		}
+		if err := unshareProfile(os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
 	default:
 		fmt.Println("Unknown command")
 		os.Exit(1)
@@ -619,11 +637,17 @@ func connectProfile(dir string, name string) {
 }
 
 func runSSH(p Profile) error {
+	return runSSHWith(p, os.Stdin, nil)
+}
+
+// runSSHWith adds ssh options before the target and an optional remote command after it.
+func runSSHWith(p Profile, stdin io.Reader, opts []string, remote ...string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 
 	common := []string{"-p", strconv.Itoa(p.Port), "-o", "ServerAliveInterval=60", "-o", "ServerAliveCountMax=10", "-o", "TCPKeepAlive=yes"}
-	target := []string{"-l", p.Username, "--", p.Host}
+	common = append(common, opts...)
+	target := append([]string{"-l", p.Username, "--", p.Host}, remote...)
 
 	var cmd *exec.Cmd
 	switch {
@@ -652,7 +676,7 @@ func runSSH(p Profile) error {
 		return errors.New("No password or key specified.")
 	}
 
-	cmd.Stdin = os.Stdin
+	cmd.Stdin = stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }

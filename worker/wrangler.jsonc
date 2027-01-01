@@ -1,0 +1,12 @@
+{
+  "name": "sshmanager-share",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-28",
+  // To use your own domain, uncomment, set the hostname, and deploy again:
+  // "routes": [{ "pattern": "share.example.com", "custom_domain": true }],
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "SHARES", "class_name": "Share" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Share"] }]
+}
