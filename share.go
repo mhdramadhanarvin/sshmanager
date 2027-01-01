@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
@@ -14,7 +13,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -228,19 +226,17 @@ func shareAPI(method, base, token, id string, body []byte) (int, error) {
 	return resp.StatusCode, nil
 }
 
-func confirmShare(in io.Reader, out io.Writer, p *Profile, certTTL time.Duration) bool {
-	fmt.Fprintf(out, "This gives the recipient a shell as %s@%s for up to %s:\n", p.Username, p.Host, certTTL)
-	fmt.Fprintln(out, "- Anyone holding an unused link can use it. Send it over a private channel.")
-	fmt.Fprintln(out, "- They get a full shell. They can read data or add their own permanent SSH key before expiry.")
-	fmt.Fprintln(out, "- Expiry blocks new logins. It does not close a session already open.")
-	fmt.Fprintln(out, "- The share page's JavaScript comes from your Worker. Whoever controls that Cloudflare account could capture link keys.")
+func confirmShare(p *Profile, certTTL time.Duration) bool {
+	fmt.Printf("This gives the recipient a shell as %s@%s for up to %s:\n", p.Username, p.Host, certTTL)
+	fmt.Println("- Anyone holding an unused link can use it. Send it over a private channel.")
+	fmt.Println("- They get a full shell. They can read data or add their own permanent SSH key before expiry.")
+	fmt.Println("- Expiry blocks new logins. It does not close a session already open.")
+	fmt.Println("- The share page's JavaScript comes from your Worker. Whoever controls that Cloudflare account could capture link keys.")
 	if p.Username == "root" {
-		fmt.Fprintln(out, "WARNING: this is root. Share a limited account instead.")
+		fmt.Println("WARNING: this is root. Share a limited account instead.")
 	}
-	fmt.Fprint(out, "Continue? [y/N]: ")
-	line, _ := bufio.NewReader(in).ReadString('\n')
-	ans := strings.ToLower(strings.TrimSpace(line))
-	return ans == "y" || ans == "yes"
+	ans, _ := ask("Continue? [y/N]: ")
+	return strings.EqualFold(ans, "y") || strings.EqualFold(ans, "yes")
 }
 
 func shareProfile(dir, name string, args []string) error {
@@ -261,7 +257,7 @@ func shareProfile(dir, name string, args []string) error {
 		return err
 	}
 
-	s, err := loadProfiles(dir)
+	s, err := loadProfiles(dir, false)
 	if err != nil {
 		return err
 	}
@@ -278,7 +274,7 @@ func shareProfile(dir, name string, args []string) error {
 	if err := validateShareProfile(p); err != nil {
 		return err
 	}
-	if !confirmShare(os.Stdin, os.Stdout, p, *certTTL) {
+	if !confirmShare(p, *certTTL) {
 		return errors.New("aborted")
 	}
 
@@ -298,7 +294,7 @@ func shareProfile(dir, name string, args []string) error {
 
 	// Trust line on the VPS. If anything below fails it is inert: the CA private key is discarded.
 	// IdentitiesOnly: a full ssh-agent can otherwise hit the server's MaxAuthTries before the profile's key is tried.
-	if err := runKeySSH(p, strings.NewReader(sc.caLine), []string{"-o", "IdentitiesOnly=yes"}, "sh -c '"+shareInstallScript+"'"); err != nil {
+	if err := runSSHWith(*p, strings.NewReader(sc.caLine), []string{"-o", "IdentitiesOnly=yes"}, "sh -c '"+shareInstallScript+"'"); err != nil {
 		return fmt.Errorf("installing trust line failed (any line left on the server is inert): %w", err)
 	}
 	if err := verifyShareLogin(p, sc); err != nil {
