@@ -217,6 +217,8 @@ func main() {
 		fmt.Println("  sync      Sync data to Google Drive")
 		fmt.Println("  setting   Settings to sync Google Drive")
 		fmt.Println("  auth      Auth into Google Account")
+		fmt.Println("  share     Share temporary SSH access by link")
+		fmt.Println("  unshare   Revoke an unused share link")
 		os.Exit(1)
 	}
 
@@ -259,6 +261,22 @@ func main() {
 			os.Exit(1)
 		}
 		editProfile(dir, os.Args[2])
+	case "share":
+		if len(os.Args) < 3 {
+			fmt.Println("Usage: sshmanager share <name> [-link 15m] [-cert 4h]")
+			os.Exit(1)
+		}
+		if err := shareProfile(dir, os.Args[2], os.Args[3:]); err != nil {
+			log.Fatal(err)
+		}
+	case "unshare":
+		if len(os.Args) < 3 {
+			fmt.Println("Usage: sshmanager unshare <id or link>")
+			os.Exit(1)
+		}
+		if err := unshareProfile(os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
 	default:
 		fmt.Println("Unknown command")
 		os.Exit(1)
@@ -502,39 +520,8 @@ func connectProfile(dir string, name string) {
 		os.Exit(1)
 	}
 
-	tempFile, err := os.CreateTemp("", "sshmanager_key_*.pem")
-	if err != nil {
-		log.Fatal("Failed to create temp key file:", err)
-	}
-	defer os.Remove(tempFile.Name())
-	defer tempFile.Close()
-
 	if profile.PrivateKeyContent != "" {
-		// Decode and write key to temp file
-		keyBytes, err := base64.StdEncoding.DecodeString(profile.PrivateKeyContent)
-		if err != nil {
-			log.Fatal("Failed to decode key content:", err)
-		}
-		_, err = tempFile.Write(keyBytes)
-		if err != nil {
-			log.Fatal("Failed to write key to temp file:", err)
-		}
-		tempFile.Close()
-
-		// Set secure permissions
-		if err := os.Chmod(tempFile.Name(), 0600); err != nil {
-			log.Fatal("Failed to set temp file permissions:", err)
-		}
-
-		cmd := exec.Command("ssh", "-i", tempFile.Name(), "-p", fmt.Sprintf("%d", profile.Port),
-			"-o", "ServerAliveInterval=60",
-			"-o", "ServerAliveCountMax=10",
-			"-o", "TCPKeepAlive=yes",
-			fmt.Sprintf("%s@%s", profile.Username, profile.Host))
-		cmd.Stdin = os.Stdin
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
+		if err := runKeySSH(profile, nil, nil); err != nil {
 			log.Fatal(err)
 		}
 	} else if profile.Password != "" {
@@ -555,6 +542,46 @@ func connectProfile(dir string, name string) {
 		os.Exit(1)
 	}
 }
+
+// runKeySSH runs ssh with the profile's key in a temp file. The file is removed on every return path.
+func runKeySSH(p *Profile, stdin io.Reader, extra []string, remote ...string) error {
+	tempFile, err := os.CreateTemp("", "sshmanager_key_*.pem")
+	if err != nil {
+		return fmt.Errorf("Failed to create temp key file: %w", err)
+	}
+	defer os.Remove(tempFile.Name())
+	defer tempFile.Close()
+
+	keyBytes, err := base64.StdEncoding.DecodeString(p.PrivateKeyContent)
+	if err != nil {
+		return fmt.Errorf("Failed to decode key content: %w", err)
+	}
+	if _, err := tempFile.Write(keyBytes); err != nil {
+		return fmt.Errorf("Failed to write key to temp file: %w", err)
+	}
+	tempFile.Close()
+
+	if err := os.Chmod(tempFile.Name(), 0600); err != nil {
+		return fmt.Errorf("Failed to set temp file permissions: %w", err)
+	}
+
+	args := append([]string{"-i", tempFile.Name(), "-p", strconv.Itoa(p.Port)}, extra...)
+	args = append(args,
+		"-o", "ServerAliveInterval=60",
+		"-o", "ServerAliveCountMax=10",
+		"-o", "TCPKeepAlive=yes",
+		fmt.Sprintf("%s@%s", p.Username, p.Host))
+	args = append(args, remote...)
+	cmd := exec.Command("ssh", args...)
+	if stdin == nil {
+		stdin = os.Stdin
+	}
+	cmd.Stdin = stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
+
 func loadSettings() (*AppSettings, error) {
 	settingsPath := filepath.Join(appDir, "settings.json")
 	file, err := os.Open(settingsPath)
